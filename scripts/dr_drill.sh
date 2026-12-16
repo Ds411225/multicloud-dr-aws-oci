@@ -58,6 +58,11 @@ done
 log "Deploy da loja na AWS"
 kubectl --context kind-aws apply -f k8s/app/shop.yaml
 kubectl --context kind-aws -n shop create configmap cloud-identity --from-literal=name=aws
+# No kind o PVC vira hostPath, que o file-system backup do Velero não suporta.
+# No drill o volume vira emptyDir (suportado); no EKS/OKE o PVC usa snapshot CSI + data mover.
+kubectl --context kind-aws -n shop patch deploy orders --type json \
+  -p '[{"op":"replace","path":"/spec/template/spec/volumes/0","value":{"name":"data","emptyDir":{}}}]'
+kubectl --context kind-aws -n shop delete pvc orders-data --wait=false
 kubectl --context kind-aws -n shop rollout status deploy/orders --timeout=180s
 sleep 20
 AWS_ORDERS=$(kubectl --context kind-aws -n shop exec deploy/orders -c web -- wc -l /data/orders.log | awk '{print $1}')
@@ -90,7 +95,8 @@ sleep 6
 LOG=$(kubectl --context kind-oci -n shop exec deploy/orders -c web -- cat /data/orders.log)
 RESTORED_AWS=$(grep -c "origem=aws" <<<"$LOG" || true)
 NEW_OCI=$(grep -c "origem=oci" <<<"$LOG" || true)
-LAST_AWS_TS=$(grep "origem=aws" <<<"$LOG" | tail -1 | awk '{print $1}')
+LAST_AWS_TS=$( (grep "origem=aws" <<<"$LOG" || true) | tail -1 | awk '{print $1}')
+LAST_AWS_TS=${LAST_AWS_TS:-0}
 RTO=$((T_RECOVERED - T_DISASTER))
 RPO=$((T_DISASTER - LAST_AWS_TS))
 
