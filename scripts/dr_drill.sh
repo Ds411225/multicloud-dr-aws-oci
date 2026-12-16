@@ -31,9 +31,17 @@ docker run -d --name minio --network kind -p 9000:9000 -v /tmp/s3.json:/etc/s3.j
   chrislusf/seaweedfs:3.80 server -dir=/data -s3 -s3.port=9000 -s3.config=/etc/s3.json >/dev/null
 aws configure set default.s3.addressing_style path
 export AWS_ACCESS_KEY_ID=velero AWS_SECRET_ACCESS_KEY=velero-drill-secret AWS_DEFAULT_REGION=us-east-1
-for i in $(seq 1 60); do
-  aws --endpoint-url http://localhost:9000 s3 mb s3://velero 2>/tmp/mb.err && break
+log "Aguardando master, filer e gateway S3 ficarem prontos"
+for i in $(seq 1 90); do
+  curl -sf -o /dev/null http://localhost:9000/status 2>/dev/null && break
+  curl -s -o /dev/null -w '%{http_code}' http://localhost:9000/ 2>/dev/null | grep -qE '^(2|4)' && break
   sleep 2
+done
+sleep 5
+for i in $(seq 1 30); do
+  aws --endpoint-url http://localhost:9000 s3 mb s3://velero 2>/tmp/mb.err && break
+  aws --endpoint-url http://localhost:9000 s3 ls s3://velero >/dev/null 2>&1 && break
+  sleep 4
 done
 if ! aws --endpoint-url http://localhost:9000 s3 ls; then
   cat /tmp/mb.err; docker logs --tail 80 minio; exit 1
