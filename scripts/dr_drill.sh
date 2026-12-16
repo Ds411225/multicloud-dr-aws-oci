@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drill de disaster recovery: AWS (cluster "aws") cai inteira e a aplicação volta na OCI (cluster "oci").
-# Os dois clusters são kind; o bucket de backup é um MinIO compartilhado (no mundo real: S3 replicado para a OCI).
+# Os dois clusters são kind; o bucket de backup é um MinIO compartilhado (SeaweedFS no papel do S3 replicado para a OCI).
 # Mede RTO e RPO reais e falha se ficarem fora da meta.
 set -euo pipefail
 
@@ -21,15 +21,16 @@ log "Criando os clusters: aws (primário) e oci (secundário)"
 kind create cluster --name aws --wait 120s
 kind create cluster --name oci --wait 120s
 
-log "Subindo o MinIO (repositório de backup visto pelas duas nuvens)"
-docker run -d --name minio --network kind \
-  -e MINIO_ROOT_USER=velero -e MINIO_ROOT_PASSWORD=velero-drill-secret \
-  minio/minio:RELEASE.2024-12-18T13-15-44Z server /data >/dev/null
-for i in $(seq 1 30); do
-  docker run --rm --network kind --entrypoint sh minio/mc:RELEASE.2024-11-21T17-21-54Z -c \
-    "mc alias set m http://minio:9000 velero velero-drill-secret >/dev/null && mc mb -p m/velero >/dev/null" && break
+log "Subindo o storage S3-compatível (SeaweedFS), visto pelas duas nuvens"
+docker run -d --name minio --network kind -p 9000:9000 \
+  chrislusf/seaweedfs:3.80 server -dir=/data -s3 -s3.port=9000 -volume.max=50 >/dev/null
+for i in $(seq 1 60); do
+  AWS_ACCESS_KEY_ID=velero AWS_SECRET_ACCESS_KEY=velero-drill-secret AWS_DEFAULT_REGION=us-east-1 \
+    aws --endpoint-url http://localhost:9000 s3 mb s3://velero >/dev/null 2>&1 && break
   sleep 2
 done
+AWS_ACCESS_KEY_ID=velero AWS_SECRET_ACCESS_KEY=velero-drill-secret AWS_DEFAULT_REGION=us-east-1 \
+  aws --endpoint-url http://localhost:9000 s3 ls
 printf '[default]\naws_access_key_id=velero\naws_secret_access_key=velero-drill-secret\n' > /tmp/velero-creds
 
 for c in aws oci; do
