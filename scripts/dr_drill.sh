@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drill de disaster recovery: AWS (cluster "aws") cai inteira e a aplicação volta na OCI (cluster "oci").
-# Os dois clusters são kind; o bucket de backup é um MinIO compartilhado (SeaweedFS no papel do S3 replicado para a OCI).
+# Os dois clusters são kind; o bucket de backup é um MinIO compartilhado (MinIO no papel do S3 replicado para a OCI).
 # Mede RTO e RPO reais e falha se ficarem fora da meta.
 set -euo pipefail
 
@@ -21,27 +21,25 @@ log "Criando os clusters: aws (primário) e oci (secundário)"
 kind create cluster --name aws --wait 120s
 kind create cluster --name oci --wait 120s
 
-log "Subindo o storage S3-compatível (SeaweedFS), visto pelas duas nuvens"
-cat > /tmp/s3.json <<'JSON'
-{"identities": [{"name": "velero",
-  "credentials": [{"accessKey": "velero", "secretKey": "velero-drill-secret"}],
-  "actions": ["Admin", "Read", "Write", "List", "Tagging"]}]}
-JSON
-docker run -d --name minio --network kind -p 9000:9000 -v /tmp/s3.json:/etc/s3.json:ro \
-  chrislusf/seaweedfs:3.80 server -dir=/data -s3 -s3.port=9000 -s3.config=/etc/s3.json >/dev/null
+log "Subindo o MinIO (storage S3-compatível visto pelas duas nuvens)"
+MINIO_IMAGE=""
+for img in quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z cgr.dev/chainguard/minio:latest; do
+  if docker pull -q "$img" >/dev/null 2>&1; then MINIO_IMAGE="$img"; break; fi
+done
+[ -n "$MINIO_IMAGE" ] || { echo "nenhuma imagem do MinIO disponível"; exit 1; }
+log "Imagem: ${MINIO_IMAGE}"
+docker run -d --name minio --network kind -p 9000:9000 \
+  -e MINIO_ROOT_USER=velero -e MINIO_ROOT_PASSWORD=velero-drill-secret \
+  "$MINIO_IMAGE" server /data --address :9000 >/dev/null
 aws configure set default.s3.addressing_style path
 export AWS_ACCESS_KEY_ID=velero AWS_SECRET_ACCESS_KEY=velero-drill-secret AWS_DEFAULT_REGION=us-east-1
-log "Aguardando master, filer e gateway S3 ficarem prontos"
-for i in $(seq 1 90); do
-  curl -sf -o /dev/null http://localhost:9000/status 2>/dev/null && break
-  curl -s -o /dev/null -w '%{http_code}' http://localhost:9000/ 2>/dev/null | grep -qE '^(2|4)' && break
+for i in $(seq 1 60); do
+  curl -sf -o /dev/null http://localhost:9000/minio/health/ready && break
   sleep 2
 done
-sleep 5
-for i in $(seq 1 30); do
+for i in $(seq 1 15); do
   aws --endpoint-url http://localhost:9000 s3 mb s3://velero 2>/tmp/mb.err && break
-  aws --endpoint-url http://localhost:9000 s3 ls s3://velero >/dev/null 2>&1 && break
-  sleep 4
+  sleep 2
 done
 if ! aws --endpoint-url http://localhost:9000 s3 ls; then
   cat /tmp/mb.err; docker logs --tail 80 minio; exit 1
