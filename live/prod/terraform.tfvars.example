@@ -1,0 +1,7 @@
+oci_compartment_id = "ocid1.compartment.oc1..exemplo"
+oci_kms_key_id     = "ocid1.key.oc1.sa-saopaulo-1.exemplo"
+oci_node_image_id  = "ocid1.image.oc1.sa-saopaulo-1.exemplo"
+route53_zone_id    = "Z0123456789EXEMPLO"
+app_hostname       = "loja.exemplo.com.br"
+aws_lb_hostname    = "shop-aws-123.elb.sa-east-1.amazonaws.com"
+oci_lb_hostname    = "shop-oci.exemplo.com.br"

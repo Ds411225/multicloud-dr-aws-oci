@@ -1,0 +1,33 @@
+# O mesmo repositório de backup visto pelas duas nuvens.
+# No EKS: escrita via Pod Identity. No OKE: leitura pela API S3-compatível da OCI (cópia replicada).
+apiVersion: velero.io/v1
+kind: BackupStorageLocation
+metadata:
+  name: aws-primary
+  namespace: velero
+spec:
+  provider: aws
+  default: true
+  objectStorage:
+    bucket: shop-dr-velero-ACCOUNT_ID
+  config:
+    region: sa-east-1
+---
+apiVersion: velero.io/v1
+kind: BackupStorageLocation
+metadata:
+  name: oci-replica
+  namespace: velero
+spec:
+  provider: aws
+  accessMode: ReadOnly
+  objectStorage:
+    bucket: shop-dr-velero
+  credential:
+    name: oci-s3-compat
+    key: cloud
+  config:
+    region: sa-saopaulo-1
+    s3ForcePathStyle: "true"
+    s3Url: https://NAMESPACE.compat.objectstorage.sa-saopaulo-1.oraclecloud.com
+    checksumAlgorithm: ""

@@ -1,0 +1,102 @@
+# Aplicação de exemplo com estado: grava pedidos em um volume persistente e serve por HTTP.
+# É ela que o drill de DR faz backup na "AWS" e restaura na "OCI".
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+  labels:
+    app.kubernetes.io/part-of: shop
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: orders-data
+  namespace: shop
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+  namespace: shop
+  labels:
+    app: orders
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: orders
+  template:
+    metadata:
+      labels:
+        app: orders
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: writer
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - |
+              CLOUD=$(cat /etc/cloud/name)
+              while true; do
+                echo "$(date -u +%s) pedido-$RANDOM origem=$CLOUD" >> /data/orders.log
+                sleep 2
+              done
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: cloud, mountPath: /etc/cloud}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+        - name: web
+          image: busybox:1.36
+          command: ["httpd", "-f", "-p", "8080", "-h", "/data"]
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            exec:
+              command: ["test", "-s", "/data/orders.log"]
+            periodSeconds: 2
+          volumeMounts:
+            - {name: data, mountPath: /data, readOnly: true}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: orders-data
+        - name: cloud
+          configMap:
+            name: cloud-identity
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders
+  namespace: shop
+spec:
+  selector:
+    app: orders
+  ports:
+    - {name: http, port: 80, targetPort: http}

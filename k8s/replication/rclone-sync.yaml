@@ -1,0 +1,46 @@
+# Replica os backups do S3 (AWS) para o Object Storage (OCI) a cada 15 minutos.
+# Se a AWS inteira cair, a OCI já tem a cópia para o restore.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-replication-aws-to-oci
+  namespace: velero
+spec:
+  schedule: "5,20,35,50 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          serviceAccountName: velero
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: rclone
+              image: rclone/rclone:1.68
+              args: ["sync", "aws:shop-dr-velero-ACCOUNT_ID", "oci:shop-dr-velero", "--checksum", "--s3-no-check-bucket", "-v"]
+              env:
+                - {name: RCLONE_CONFIG_AWS_TYPE, value: s3}
+                - {name: RCLONE_CONFIG_AWS_PROVIDER, value: AWS}
+                - {name: RCLONE_CONFIG_AWS_ENV_AUTH, value: "true"}
+                - {name: RCLONE_CONFIG_AWS_REGION, value: sa-east-1}
+                - {name: RCLONE_CONFIG_OCI_TYPE, value: s3}
+                - {name: RCLONE_CONFIG_OCI_PROVIDER, value: Other}
+                - {name: RCLONE_CONFIG_OCI_ENDPOINT, value: "https://NAMESPACE.compat.objectstorage.sa-saopaulo-1.oraclecloud.com"}
+                - {name: RCLONE_CONFIG_OCI_REGION, value: sa-saopaulo-1}
+                - name: RCLONE_CONFIG_OCI_ACCESS_KEY_ID
+                  valueFrom: {secretKeyRef: {name: oci-customer-secret-key, key: access_key_id}}
+                - name: RCLONE_CONFIG_OCI_SECRET_ACCESS_KEY
+                  valueFrom: {secretKeyRef: {name: oci-customer-secret-key, key: secret_access_key}}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
