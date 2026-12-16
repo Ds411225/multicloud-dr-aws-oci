@@ -22,15 +22,23 @@ kind create cluster --name aws --wait 120s
 kind create cluster --name oci --wait 120s
 
 log "Subindo o storage S3-compatível (SeaweedFS), visto pelas duas nuvens"
-docker run -d --name minio --network kind -p 9000:9000 \
-  chrislusf/seaweedfs:3.80 server -dir=/data -s3 -s3.port=9000 -volume.max=50 >/dev/null
+cat > /tmp/s3.json <<'JSON'
+{"identities": [{"name": "velero",
+  "credentials": [{"accessKey": "velero", "secretKey": "velero-drill-secret"}],
+  "actions": ["Admin", "Read", "Write", "List", "Tagging"]}]}
+JSON
+docker run -d --name minio --network kind -p 9000:9000 -v /tmp/s3.json:/etc/s3.json:ro \
+  chrislusf/seaweedfs:3.80 server -dir=/data -s3 -s3.port=9000 -s3.config=/etc/s3.json >/dev/null
+aws configure set default.s3.addressing_style path
+export AWS_ACCESS_KEY_ID=velero AWS_SECRET_ACCESS_KEY=velero-drill-secret AWS_DEFAULT_REGION=us-east-1
 for i in $(seq 1 60); do
-  AWS_ACCESS_KEY_ID=velero AWS_SECRET_ACCESS_KEY=velero-drill-secret AWS_DEFAULT_REGION=us-east-1 \
-    aws --endpoint-url http://localhost:9000 s3 mb s3://velero >/dev/null 2>&1 && break
+  aws --endpoint-url http://localhost:9000 s3 mb s3://velero 2>/tmp/mb.err && break
   sleep 2
 done
-AWS_ACCESS_KEY_ID=velero AWS_SECRET_ACCESS_KEY=velero-drill-secret AWS_DEFAULT_REGION=us-east-1 \
-  aws --endpoint-url http://localhost:9000 s3 ls
+if ! aws --endpoint-url http://localhost:9000 s3 ls; then
+  cat /tmp/mb.err; docker logs --tail 80 minio; exit 1
+fi
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 printf '[default]\naws_access_key_id=velero\naws_secret_access_key=velero-drill-secret\n' > /tmp/velero-creds
 
 for c in aws oci; do
